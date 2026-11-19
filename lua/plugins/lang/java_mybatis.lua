@@ -1,3 +1,54 @@
+local function excluded_dirnames(opts)
+    local excluded = {}
+    for _, name in ipairs((opts and opts.exclude_dirnames) or {}) do
+        excluded[name] = true
+    end
+    return excluded
+end
+
+local function find_case_insensitive(root, target_name, opts)
+    local matches = {}
+    local excluded = excluded_dirnames(opts)
+    local expected = target_name:lower()
+
+    local function walk(dir)
+        local iterator = vim.fs.dir(dir)
+        if not iterator then
+            return
+        end
+
+        for name, entry_type in iterator do
+            local path = vim.fs.joinpath(dir, name)
+            if entry_type == "directory" and not excluded[name] then
+                walk(path)
+            elseif entry_type == "file" and name:lower() == expected then
+                table.insert(matches, path)
+            end
+        end
+    end
+
+    walk(root)
+    table.sort(matches)
+    return matches
+end
+
+local function enable_case_insensitive_lookup()
+    local fs = require("mybatis.util.fs")
+    if fs._case_insensitive_lookup_enabled then
+        return
+    end
+
+    local find_files_by_name = fs.find_files_by_name
+    fs.find_files_by_name = function(root, name, opts)
+        local matches = find_files_by_name(root, name, opts)
+        if #matches > 0 then
+            return matches
+        end
+        return find_case_insensitive(root, name, opts)
+    end
+    fs._case_insensitive_lookup_enabled = true
+end
+
 return {
     -- Java mapper interface 와 XML mapper 사이 이동은 mybatis.nvim 이 담당한다.
     -- Mapper 밖의 gd 는 공통 LSP 설정의 Snacks picker 로 그대로 돌아간다.
@@ -31,7 +82,7 @@ return {
     config = function(_, opts)
         -- 일부 기존 프로젝트는 Java class 와 XML filename 의 대소문자가 다르다.
         -- namespace 검증은 유지하면서 exact filename 검색 실패만 보완한다.
-        require("utils.mybatis_fs").enable_case_insensitive_lookup()
+        enable_case_insensitive_lookup()
 
         require("mybatis").setup(opts)
 

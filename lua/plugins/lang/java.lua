@@ -180,11 +180,11 @@ end
 
 -- Java buffer에 JDTLS를 시작하거나 재사용하고, 계측·completion·debug 기능을 연결한다.
 local function setup_jdtls()
-    local trace = require("utils.java_lsp_trace")
+    local trace = require("plugins.lang.java_lsp_trace")
     trace.record("setup_enter", nil, vim.api.nvim_get_current_buf())
     local root_dir = java_root_dir()
     local jdtls = require("jdtls")
-    local java_debug = require("utils.java_debug")
+    local java_debug = require("plugins.lang.java_debug")
     local bundles, debug_available = java_debug_bundles()
 
     -- 첫 attach 전에 HCR을 등록하고 main 탐색은 debug 실행 시점으로 미룬다.
@@ -434,12 +434,12 @@ return {
         -- Java 전용 계측과 복구 명령은 첫 FileType 이전에 등록한다.
         -- 공통 init.lua 와 LSP 설정은 이 언어의 lifecycle 을 소유하지 않는다.
         init = function()
-            local trace = require("utils.java_lsp_trace")
+            local trace = require("plugins.lang.java_lsp_trace")
             trace.setup()
             if vim.env.NVIM_JAVA_LSP_TRACE == "1" then
                 trace.start()
             end
-            require("utils.java_debug").setup()
+            require("plugins.lang.java_debug").setup()
         end,
         config = function()
             vim.api.nvim_create_autocmd("FileType", {

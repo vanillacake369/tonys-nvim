@@ -28,10 +28,44 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 end
 vim.opt.rtp:prepend(lazypath)
 
+-- lang 아래에는 lazy spec 과 language helper 가 함께 있다.
+-- 명시한 spec 만 불러 helper 모듈이 plugin spec 으로 오인되지 않게 한다.
+local language_modules = {
+    "c_cpp",
+    "docker",
+    "go",
+    "helm",
+    "java",
+    "java_mybatis",
+    "javascript",
+    "just",
+    "lua",
+    "markdown",
+    "misc",
+    "nix",
+    "python",
+    "rust",
+    "shell",
+    "terraform",
+    "toml",
+    "web",
+    "yaml",
+}
+
+local language_specs = {}
+for _, name in ipairs(language_modules) do
+    local spec = require("plugins.lang." .. name)
+    if type(spec[1]) == "table" then
+        vim.list_extend(language_specs, spec)
+    else
+        table.insert(language_specs, spec)
+    end
+end
+
 require("lazy").setup({
     spec = {
         { import = "plugins.core" },
-        { import = "plugins.lang" },
+        language_specs,
         { import = "plugins.navigation" },
         { import = "plugins.ui" },
         -- 전체 plugins tree 를 한 번에 import 해야 할 때만 임시로 켠다.

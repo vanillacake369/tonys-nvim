@@ -333,6 +333,10 @@ local function run_jdtls_organize_imports(client, bufnr)
 end
 
 local function run_lsp_save_actions(bufnr, client_id)
+    if not require("config.save_policy").should_run_lsp_save_actions(bufnr) then
+        return
+    end
+
     local client = get_lsp_client(client_id)
     if not client then
         return
@@ -396,6 +400,7 @@ M[3] = {
             callback = function(attach_args)
                 local keymaps = require("config.keymaps")
                 keymaps.bind({ "lsp", "lsp_actions", "code", "debug" }, { buffer = attach_args.buf })
+                require("config.save_policy").setup_lsp_save_handler(attach_args.buf)
 
                 local attached_client_id = attach_args.data and attach_args.data.client_id or nil
 

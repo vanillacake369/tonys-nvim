@@ -117,17 +117,17 @@ M.definitions = {
             mode = "n",
         },
         {
+            "<leader>cF",
+            function()
+                require("config.change_format").format_changed(0)
+            end,
+            desc = "Format Code (changed lines)",
+            mode = "n",
+        },
+        {
             "<leader>cf",
             function()
-                -- visual 종료 후 갱신된 '< / '> 마크를 range 로 전달.
-                require("conform").format({
-                    async = true,
-                    lsp_format = "never",
-                    range = {
-                        start = vim.api.nvim_buf_get_mark(0, "<"),
-                        ["end"] = vim.api.nvim_buf_get_mark(0, ">"),
-                    },
-                })
+                require("config.change_format").format_visual(0)
             end,
             desc = "Format Code (range)",
             mode = "v",

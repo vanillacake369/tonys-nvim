@@ -27,7 +27,7 @@ function M.prepare(available)
 
     require("jdtls").setup_dap({ hotcodereplace = "auto" })
     owned_adapter = dap.adapters.java
-    require("utils.java_lsp_trace").watch_dap()
+    require("plugins.lang.java_lsp_trace").watch_dap()
 end
 
 local function finish(operation, outcome, message)
@@ -234,7 +234,7 @@ function M.refresh(opts)
         client = client,
         root = client.config.root_dir,
         filename = vim.api.nvim_buf_get_name(bufnr),
-        trace = require("utils.java_lsp_trace"),
+        trace = require("plugins.lang.java_lsp_trace"),
     }
     active[client] = operation
     operation.trace.record("debug_refresh_start", client, bufnr)

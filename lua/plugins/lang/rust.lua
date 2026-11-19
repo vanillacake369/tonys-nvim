@@ -9,6 +9,9 @@ local function enable_format_on_save(_, bufnr)
             if not vim.bo[args.buf].modified or not vim.bo[args.buf].modifiable then
                 return
             end
+            if not require("config.save_policy").should_format_rust(args.buf) then
+                return
+            end
             vim.lsp.buf.format({
                 bufnr = args.buf,
                 async = false,

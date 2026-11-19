@@ -15,15 +15,26 @@ return {
         return require("config.keymaps").bind({
             group = "code",
             filter = function(item)
-                return item[1] == "<leader>cf"
+                return item[1] == "<leader>cf" or item[1] == "<leader>cF"
             end,
         })
     end,
     opts = function(_, opts)
         opts = opts or {}
         local formatters_by_ft = opts.formatters_by_ft or {}
+        local conventions = require("config.conventions")
+        for filetype, fallback in pairs(formatters_by_ft) do
+            -- 언어별 formatter 기본값은 유지하고 host convention 에서 buffer 별 override 를 고른다.
+            if type(fallback) ~= "function" then
+                local ft = filetype
+                local names = fallback
+                formatters_by_ft[filetype] = function(bufnr)
+                    return conventions.formatters(bufnr, ft, names)
+                end
+            end
+        end
         formatters_by_ft.java = function(bufnr)
-            return require("config.conventions").formatters(bufnr, "java", { "clang-format-java" })
+            return conventions.formatters(bufnr, "java", { "clang-format-java" })
         end
 
         -- Java clang-format style 은 full-buffer 와 range formatting args 에서 재사용한다.
@@ -146,11 +157,13 @@ return {
             },
             -- sync format_on_save 는 저장 전에 한 번만 쓴다.
             -- format_after_save 는 두 번 쓸 수 있어 webpack/esbuild watcher 를 중복 trigger 한다.
-            format_on_save = {
+            format_on_save = function(bufnr)
                 -- ruff_fix + ruff_organize_imports + ruff_format 여유 시간이다.
-                timeout_ms = FORMAT_ON_SAVE_TIMEOUT_MS,
-                lsp_format = "never",
-            },
+                return require("config.save_policy").format_on_save(bufnr, {
+                    timeout_ms = FORMAT_ON_SAVE_TIMEOUT_MS,
+                    lsp_format = "never",
+                })
+            end,
             formatters_by_ft = formatters_by_ft,
 
             formatters = vim.tbl_deep_extend("force", default_formatters, opts.formatters or {}),

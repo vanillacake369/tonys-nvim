@@ -25,7 +25,7 @@ local function normalize(path)
     if not path or path == "" then
         return nil
     end
-    return vim.fs.normalize(vim.fn.expand(path))
+    return vim.fs.normalize(path, { expand_env = false })
 end
 
 -- `vim.fn.expand("~/dev/vpp-*")`는 `*`까지 실제 파일 glob 으로 풀어버린다.
@@ -78,11 +78,24 @@ local function matches_root(path, roots)
     if type(roots) ~= "table" then
         return false
     end
+
+    local stat = vim.uv.fs_stat(path)
+    local current = stat and stat.type == "directory" and path or vim.fs.dirname(path)
     for _, root in ipairs(roots) do
         local pattern = glob_pattern(root)
-        if pattern and path:match(pattern) then
-            return true
+        while pattern and current do
+            local match_start, match_end = current:find(pattern)
+            if match_start == 1 and (match_end == #current or current:sub(match_end + 1, match_end + 1) == "/") then
+                return true
+            end
+
+            local parent = vim.fs.dirname(current)
+            if not parent or parent == current then
+                break
+            end
+            current = parent
         end
+        current = stat and stat.type == "directory" and path or vim.fs.dirname(path)
     end
     return false
 end
@@ -170,6 +183,30 @@ local function resolve(bufnr, filetype, fallback, field)
         end
     end
     return fallback
+end
+
+-- host convention 의 공통 정책에 filetype 별 예외를 얕게 병합해 제공한다.
+-- 파일타입별 값이 있으면 그 값이 공통값보다 우선한다.
+function M.policy(bufnr, filetype)
+    local rule = M.match(bufnr)
+    if not rule then
+        return {}
+    end
+
+    -- Policy is declarative and must remain active even if tool registration fails.
+    local pack = load_pack(rule)
+    local policy = type(rule.policy) == "table" and vim.deepcopy(rule.policy) or {}
+    if pack and type(pack.policy) == "table" then
+        policy = vim.tbl_deep_extend("force", policy, pack.policy)
+    end
+
+    local result = vim.deepcopy(policy)
+    result.by_ft = nil
+    local by_ft = type(policy.by_ft) == "table" and policy.by_ft[filetype] or nil
+    if type(by_ft) == "table" then
+        result = vim.tbl_deep_extend("force", result, by_ft)
+    end
+    return result
 end
 
 -- conform.nvim 의 filetype formatter 함수에서 호출한다.
