@@ -42,5 +42,8 @@ return {
     -- multi cursor 를 만들어주는 플러그인
     {
         "mg979/vim-visual-multi",
+        init = function()
+            require("config.keymaps").bind("visual_multi", { expr = true })
+        end,
     },
 }

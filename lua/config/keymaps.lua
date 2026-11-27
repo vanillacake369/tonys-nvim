@@ -619,6 +619,20 @@ M.definitions = {
         { "<leader>a", "<Plug>(EasyAlign)", desc = "Align Text", mode = { "n", "x" } },
     },
 
+    visual_multi = {
+        {
+            "<C-v>",
+            function()
+                if vim.fn.mode() == "\22" then
+                    return "<Plug>(VM-Visual-Cursors)"
+                end
+                return "<C-v>"
+            end,
+            mode = "x",
+            desc = "Create Cursors from Visual Block",
+        },
+    },
+
     -- 파일 bookmark
     marks = {
         name = "+Marks",
