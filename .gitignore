@@ -18,6 +18,9 @@ lua/config/conventions_local.lua
 lua/plugins/conventions/*_local.lua
 lua/plugins/lang/*_local.lua
 
+# Local Superpowers documents
+/docs/superpowers/
+
 # OS files
 .DS_Store
 Thumbs.db
