@@ -4,6 +4,7 @@ local specs = {
     "tests/change_ranges_spec.lua",
     "tests/change_scoped_format_spec.lua",
     "tests/change_scoped_lint_spec.lua",
+    "tests/terraform_lsp_compat_spec.lua",
     "tests/mybatis_spec.lua",
     "tests/paste_img_fallback_spec.lua",
     "tests/debugger_spec.lua",

@@ -7,6 +7,27 @@ return {
             opts.servers.terraformls = {
                 cmd = { "terraform-ls", "serve" },
                 filetypes = { "terraform", "terraform-vars" },
+                on_attach = function(_, bufnr)
+                    local codelens = vim.lsp.codelens
+                    if type(codelens.enable) == "function" then
+                        codelens.enable(true, { bufnr = bufnr })
+                        return
+                    end
+                    if type(codelens.refresh) ~= "function" then
+                        return
+                    end
+
+                    --[[ Neovim 0.11 has refresh but lacks enable. ]]
+                    local group = vim.api.nvim_create_augroup("TerraformLspCodeLens_buf_" .. bufnr, { clear = true })
+                    vim.api.nvim_create_autocmd({ "BufEnter", "CursorHold", "InsertLeave" }, {
+                        group = group,
+                        buffer = bufnr,
+                        callback = function()
+                            codelens.refresh({ bufnr = bufnr })
+                        end,
+                    })
+                    codelens.refresh({ bufnr = bufnr })
+                end,
             }
         end,
     },
