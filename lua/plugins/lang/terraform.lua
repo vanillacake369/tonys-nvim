@@ -7,6 +7,12 @@ return {
             opts.servers.terraformls = {
                 cmd = { "terraform-ls", "serve" },
                 filetypes = { "terraform", "terraform-vars" },
+                on_attach = function(_, bufnr)
+                    local codelens = vim.lsp.codelens
+                    if codelens and codelens.enable then
+                        codelens.enable(true, { bufnr = bufnr })
+                    end
+                end,
             }
         end,
     },
