@@ -17,9 +17,7 @@ extend-exclude = [
     "**/snapshots/",
 ]
 
-# Java throw snippet shortcut.
+# Preserve the Java throw snippet shortcuts.
 [type.java-snippets]
 extend-glob = ["java.json"]
-
-[type.java-snippets.extend-identifiers]
-thr = "thr"
+extend-ignore-re = ['"prefix"\s*:\s*\[\s*"thrn"\s*,\s*"thr"\s*\]']
