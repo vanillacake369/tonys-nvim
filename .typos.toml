@@ -16,3 +16,10 @@ extend-exclude = [
     ".cache/",
     "**/snapshots/",
 ]
+
+# Java throw snippet shortcut.
+[type.java-snippets]
+extend-glob = ["java.json"]
+
+[type.java-snippets.extend-identifiers]
+thr = "thr"

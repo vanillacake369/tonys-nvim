@@ -34,7 +34,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Selene
-        uses: NTBBloodbath/selene-action@v1.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          args: --display-style=quiet --allow-warnings lua/
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/selene-0.32.0-linux.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            https://github.com/Kampfkarren/selene/releases/download/0.32.0/selene-0.32.0-linux.zip
+          printf '%s  %s\n' d3773393578580074386e69337d35b7acddfbaa9fc38964c07fa3e28436ade9b "$archive" \
+            | sha256sum --check --strict
+          unzip -p "$archive" selene > "$RUNNER_TEMP/selene"
+          chmod +x "$RUNNER_TEMP/selene"
+          "$RUNNER_TEMP/selene" --display-style=quiet --allow-warnings lua/
