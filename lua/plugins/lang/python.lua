@@ -14,6 +14,9 @@ return {
                             pycodestyle = { enabled = false },
                             -- pyflakes는 입력 중 기본 오류 피드백을 위해 유지한다.
                             mccabe = { enabled = false },
+                            jedi_completion = { include_class_objects = true },
+                            -- pylsp 환경에 Rope와 Pyflakes가 있으면 누락 import를 제안한다.
+                            rope_autoimport = { enabled = true, memory = true },
                         },
                     },
                 },
