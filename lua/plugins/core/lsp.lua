@@ -177,26 +177,60 @@ local function code_action_clients(bufnr)
     })
 end
 
-local rust_expression_nodes = {
-    await_expression = true,
-    binary_expression = true,
-    call_expression = true,
-    field_expression = true,
-    index_expression = true,
-    method_call_expression = true,
-    try_expression = true,
+local clangd_expression_actions = {
+    client = "clangd",
+    nodes = { call_expression = true },
+}
+
+local typescript_expression_actions = {
+    client = "ts_ls",
+    nodes = { call_expression = true },
+}
+
+local expression_actions = {
+    c = clangd_expression_actions,
+    cpp = clangd_expression_actions,
+    go = {
+        client = "gopls",
+        nodes = { call_expression = true },
+    },
+    java = {
+        client = "jdtls",
+        nodes = { method_invocation = true, object_creation_expression = true },
+    },
+    javascript = typescript_expression_actions,
+    javascriptreact = typescript_expression_actions,
+    ["javascript.jsx"] = typescript_expression_actions,
+    rust = {
+        client = "rust-analyzer",
+        outermost = true,
+        nodes = {
+            await_expression = true,
+            binary_expression = true,
+            call_expression = true,
+            field_expression = true,
+            index_expression = true,
+            method_call_expression = true,
+            try_expression = true,
+        },
+    },
+    typescript = typescript_expression_actions,
+    typescriptreact = typescript_expression_actions,
+    ["typescript.tsx"] = typescript_expression_actions,
 }
 
 local function treesitter_range_to_vim_range(bufnr, start_row, start_col, end_row, end_col)
     local end_vim_row = end_row + 1
     local end_vim_col = end_col
 
-    if end_col > 0 then
-        end_vim_col = end_col - 1
-    elseif end_row > start_row then
-        end_vim_row = end_row
-        local previous_line = vim.api.nvim_buf_get_lines(bufnr, end_row - 1, end_row, false)[1] or ""
-        end_vim_col = math.max(#previous_line - 1, 0)
+    if vim.o.selection ~= "exclusive" then
+        if end_col > 0 then
+            end_vim_col = end_col - 1
+        elseif end_row > start_row then
+            end_vim_row = end_row
+            local previous_line = vim.api.nvim_buf_get_lines(bufnr, end_row - 1, end_row, false)[1] or ""
+            end_vim_col = math.max(#previous_line - 1, 0)
+        end
     end
 
     return {
@@ -205,17 +239,22 @@ local function treesitter_range_to_vim_range(bufnr, start_row, start_col, end_ro
     }
 end
 
-local function rust_expression_range(bufnr)
-    -- Rust refactor action 은 커서 주변 expression 범위가 더 정확함.
-    if vim.bo[bufnr].filetype ~= "rust" or vim.fn.mode() ~= "n" or not has_lsp_client(bufnr, "rust-analyzer") then
+local function code_action_expression_range(bufnr)
+    -- Extract variable 등에 필요한 식의 범위를 일반 모드에서 자동으로 잡는다.
+    local config = expression_actions[vim.bo[bufnr].filetype]
+    if not config or vim.fn.mode() ~= "n" or not has_lsp_client(bufnr, config.client) then
         return nil
     end
 
-    local cursor = vim.api.nvim_win_get_cursor(0)
-    local ok, node = pcall(vim.treesitter.get_node, {
-        bufnr = bufnr,
-        pos = { cursor[1] - 1, cursor[2] },
-    })
+    local ok, node = pcall(function()
+        local parser = vim.treesitter.get_parser(bufnr, nil, { error = false })
+        if not parser then
+            return nil
+        end
+        parser:parse()
+        local cursor = vim.api.nvim_win_get_cursor(0)
+        return vim.treesitter.get_node({ bufnr = bufnr, pos = { cursor[1] - 1, cursor[2] } })
+    end)
     if not ok then
         return nil
     end
@@ -223,8 +262,11 @@ local function rust_expression_range(bufnr)
     local expression
 
     while node do
-        if rust_expression_nodes[node:type()] then
+        if config.nodes[node:type()] then
             expression = node
+            if not config.outermost then
+                break
+            end
         end
         node = node:parent()
     end
@@ -235,16 +277,6 @@ local function rust_expression_range(bufnr)
 
     local start_row, start_col, end_row, end_col = expression:range()
     return treesitter_range_to_vim_range(bufnr, start_row, start_col, end_row, end_col)
-end
-
-local function java_code_action(bufnr)
-    -- jdtls 는 resolve 동작이 달라 built-in action 경로가 안정적.
-    if not has_lsp_client(bufnr, "jdtls") then
-        return false
-    end
-
-    vim.lsp.buf.code_action()
-    return true
 end
 
 local function tiny_code_action(bufnr, opts)
@@ -263,14 +295,14 @@ end
 
 function M.smart_code_action(bufnr)
     bufnr = bufnr or vim.api.nvim_get_current_buf()
+    local opts = { range = code_action_expression_range(bufnr) }
 
-    if java_code_action(bufnr) then
-        return
+    -- jdtls 의 resolve 와 refactor 명령은 Neovim 기본 action 경로에서 처리한다.
+    if has_lsp_client(bufnr, "jdtls") then
+        return vim.lsp.buf.code_action(opts)
     end
 
-    tiny_code_action(bufnr, {
-        range = rust_expression_range(bufnr),
-    })
+    tiny_code_action(bufnr, opts)
 end
 
 local function get_lsp_client(client_id)
@@ -373,7 +405,7 @@ M[1] = {
 
 M[2] = {
     -- code action 을 snacks picker 로 고르고 적용하기 위해 추가.
-    -- Java/Rust 처럼 예외가 있는 언어는 smart_code_action 에서 분기한다.
+    -- 언어별 요청 범위나 적용 방식은 smart_code_action 에서 결정한다.
     "rachartier/tiny-code-action.nvim",
     dependencies = {
         { "nvim-lua/plenary.nvim" },

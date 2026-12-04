@@ -1,3 +1,8 @@
+local react_language_ids = {
+    ["javascript.jsx"] = "javascriptreact",
+    ["typescript.tsx"] = "typescriptreact",
+}
+
 return {
     -- JS/TS 계열 LSP 를 typescript-language-server 로 공통 등록한다.
     -- React/JSX/TSX filetype 을 한 서버에 묶어 completion 과 diagnostics 를 공유한다.
@@ -15,6 +20,9 @@ return {
                     "typescriptreact",
                     "typescript.tsx",
                 },
+                get_language_id = function(_, filetype)
+                    return react_language_ids[filetype] or filetype
+                end,
             }
         end,
     },
