@@ -9,9 +9,27 @@ return {
                 filetypes = { "terraform", "terraform-vars" },
                 on_attach = function(_, bufnr)
                     local codelens = vim.lsp.codelens
-                    if codelens and codelens.enable then
-                        codelens.enable(true, { bufnr = bufnr })
+                    if not codelens then
+                        return
                     end
+                    if type(codelens.enable) == "function" then
+                        codelens.enable(true, { bufnr = bufnr })
+                        return
+                    end
+                    if type(codelens.refresh) ~= "function" then
+                        return
+                    end
+
+                    -- Neovim 0.11에서는 enable 대신 버퍼 단위로 갱신한다.
+                    local group = vim.api.nvim_create_augroup("TerraformLspCodeLens_buf_" .. bufnr, { clear = true })
+                    vim.api.nvim_create_autocmd({ "BufEnter", "CursorHold", "InsertLeave" }, {
+                        group = group,
+                        buffer = bufnr,
+                        callback = function()
+                            codelens.refresh({ bufnr = bufnr })
+                        end,
+                    })
+                    codelens.refresh({ bufnr = bufnr })
                 end,
             }
         end,

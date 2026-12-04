@@ -87,7 +87,13 @@ M.definitions = {
         },
         {
             "grn",
-            vim.lsp.buf.rename,
+            function()
+                if vim.bo.filetype == "terraform" or vim.bo.filetype == "terraform-vars" then
+                    require("config.terraform_rename").rename(0)
+                else
+                    vim.lsp.buf.rename()
+                end
+            end,
             desc = "Rename Symbol",
         },
         {
