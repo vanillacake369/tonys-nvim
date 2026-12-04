@@ -7,6 +7,16 @@ return {
             opts.servers.lua_ls = {
                 cmd = { "lua-language-server" },
                 filetypes = { "lua" },
+                settings = {
+                    Lua = {
+                        hint = {
+                            enable = true,
+                            setType = true,
+                            paramName = "Literal",
+                            semicolon = "Disable",
+                        },
+                    },
+                },
             }
         end,
     },

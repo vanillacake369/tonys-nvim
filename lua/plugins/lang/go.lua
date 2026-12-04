@@ -13,6 +13,12 @@ return {
                         usePlaceholders = true,
                         completeUnimported = true,
                         staticcheck = true,
+                        -- <leader>uh 에서 필요한 버퍼의 힌트를 켤 수 있다.
+                        hints = {
+                            assignVariableTypes = true,
+                            parameterNames = true,
+                            rangeVariableTypes = true,
+                        },
                     },
                 },
             }

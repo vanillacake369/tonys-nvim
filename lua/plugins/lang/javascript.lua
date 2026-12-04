@@ -23,6 +23,13 @@ return {
                 get_language_id = function(_, filetype)
                     return react_language_ids[filetype] or filetype
                 end,
+                -- <leader>uh 를 켰을 때 추론 타입과 리터럴 인수의 이름을 보여 준다.
+                init_options = {
+                    preferences = {
+                        includeInlayVariableTypeHints = true,
+                        includeInlayParameterNameHints = "literals",
+                    },
+                },
             }
         end,
     },

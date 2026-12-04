@@ -33,6 +33,10 @@ local function rust_analyzer_settings()
             procMacro = {
                 enable = true,
             },
+            -- 패턴 매칭에서 암시적으로 빌리는 바인딩을 힌트로 표시한다.
+            inlayHints = {
+                bindingModeHints = { enable = true },
+            },
         },
     }
 end

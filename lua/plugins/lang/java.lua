@@ -104,6 +104,7 @@ local function java_settings()
         ["java.settings.url"] = java_settings_url(),
         java = {
             signatureHelp = { enabled = true },
+            inlayHints = { parameterNames = { enabled = "all" } },
             contentProvider = { preferred = "fernflower" },
             completion = {
                 favoriteStaticMembers = {
