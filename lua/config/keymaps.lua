@@ -97,6 +97,13 @@ M.definitions = {
             desc = "Rename Symbol",
         },
         {
+            "grh",
+            function()
+                require("plugins.core.lsp").hierarchy()
+            end,
+            desc = "Call/Type Hierarchy",
+        },
+        {
             "grx",
             vim.lsp.codelens.run,
             desc = "Run Code Lens",
@@ -137,6 +144,35 @@ M.definitions = {
             end,
             desc = "Format Code (range)",
             mode = "v",
+        },
+        {
+            "<leader>cr",
+            function()
+                require("plugins.core.lsp").refactor()
+            end,
+            desc = "Refactor",
+            mode = { "n", "x" },
+        },
+        {
+            "<leader>cg",
+            function()
+                require("plugins.core.lsp").generate()
+            end,
+            desc = "Generate Code",
+        },
+        {
+            "<leader>co",
+            function()
+                require("plugins.core.lsp").organize_imports()
+            end,
+            desc = "Organize Imports",
+        },
+        {
+            "<leader>ci",
+            function()
+                require("plugins.core.lsp").inspect()
+            end,
+            desc = "Inspect LSP (clients, root, methods)",
         },
     },
 
@@ -990,5 +1026,16 @@ end
 
 -- plugin 과 무관한 keymap 은 load 시점에 바로 적용한다.
 M.bind({ "window", "move", "editor" }, {})
+
+-- <leader>c* 의 LSP 진입점은 서버가 없는 버퍼에도 둔다. 매핑이 없으면 <leader>ci 가
+-- Vim 의 ci{motion} 으로 떨어져 본문을 지운다. 각 처리기가 서버 없음을 알려 준다.
+M.bind({
+    {
+        group = "code",
+        filter = function(item)
+            return item[1] ~= "<leader>cf" and item[1] ~= "<leader>cF"
+        end,
+    },
+}, {})
 
 return M

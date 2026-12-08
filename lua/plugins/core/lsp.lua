@@ -305,6 +305,220 @@ function M.smart_code_action(bufnr)
     tiny_code_action(bufnr, opts)
 end
 
+-- kind 계열별 진입점. 서버는 only 를 넓게 해석하므로 요청과 함께 Neovim 기본 목록의
+-- 계층형 필터를 쓴다. 기본 목록은 resolve 와 command 실행, 취소를 그대로 처리한다.
+local function kind_code_action(kinds, label)
+    local bufnr = vim.api.nvim_get_current_buf()
+    local mode = vim.api.nvim_get_mode().mode
+
+    -- 블록 선택은 하나의 연속 범위로 보낼 수 없다.
+    if mode == "\22" then
+        vim.notify(label .. ": block selection is not one range. Reselect with v or V.", vim.log.levels.WARN)
+        return
+    end
+    if #code_action_clients(bufnr) == 0 then
+        vim.notify(label .. ": no LSP code action provider attached to this buffer.", vim.log.levels.INFO)
+        return
+    end
+
+    -- Visual 선택은 기본 구현이 읽는다. Normal 은 커서의 식 범위를 먼저 쓰고 없으면 커서다.
+    local opts = { context = { only = kinds } }
+    if mode == "n" then
+        opts.range = code_action_expression_range(bufnr)
+    end
+    vim.lsp.buf.code_action(opts)
+
+    -- 기본 구현은 호출 시점에 선택 범위를 읽는다. 목록이 뜬 뒤 Visual 에 남지 않게 한다.
+    if mode ~= "n" then
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+    end
+end
+
+function M.refactor()
+    kind_code_action({ "refactor" }, "Refactor")
+end
+
+-- JDTLS 는 accessor·constructor·toString 을 source.generate 아래에 두고
+-- Override/Implement 는 source.overrideMethods 로 따로 둔다.
+function M.generate()
+    kind_code_action({ "source.generate", "source.overrideMethods" }, "Generate")
+end
+
+-- 언어별 import 정리 확장점. 등록된 언어는 서버 전용 요청을 쓰고 나머지는 표준
+-- source.organizeImports 코드 액션을 한 번 요청해 바로 적용한다.
+local organize_imports_handlers = {}
+
+function M.register_organize_imports_handler(filetype, handler)
+    assert(type(filetype) == "string" and filetype ~= "", "filetype must be non-empty string")
+    assert(type(handler) == "function", "organize imports handler must be a function")
+    organize_imports_handlers[filetype] = handler
+end
+
+function M.organize_imports()
+    local bufnr = vim.api.nvim_get_current_buf()
+    local handler = organize_imports_handlers[vim.bo[bufnr].filetype]
+    if handler then
+        return handler(bufnr)
+    end
+    if #code_action_clients(bufnr) == 0 then
+        vim.notify("Organize Imports: no LSP code action provider attached to this buffer.", vim.log.levels.INFO)
+        return
+    end
+    vim.lsp.buf.code_action({ context = { only = { "source.organizeImports" } }, apply = true })
+end
+
+-- Neovim 0.11 의 outgoing_calls 는 호출되는 쪽 파일에 호출한 쪽의 줄을 붙여
+-- 엉뚱한 위치로 이동한다. 대상의 selectionRange 로 목록을 직접 만든다.
+local function outgoing_calls()
+    local bufnr = vim.api.nvim_get_current_buf()
+    local client = vim.lsp.get_clients({ bufnr = bufnr, method = "textDocument/prepareCallHierarchy" })[1]
+    if not client then
+        return
+    end
+    local function none()
+        vim.notify("Outgoing Calls: nothing is called from here.", vim.log.levels.INFO)
+    end
+
+    local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+    client:request("textDocument/prepareCallHierarchy", params, function(_, prepared)
+        local item = prepared and prepared[1]
+        if not item then
+            return none()
+        end
+        client:request("callHierarchy/outgoingCalls", { item = item }, function(_, calls)
+            local locations = {}
+            for _, call in ipairs(calls or {}) do
+                table.insert(locations, { uri = call.to.uri, range = call.to.selectionRange })
+            end
+            if #locations == 0 then
+                return none()
+            end
+            local items = vim.lsp.util.locations_to_items(locations, client.offset_encoding)
+            for _, entry in ipairs(items) do
+                for _, call in ipairs(calls) do
+                    local start = call.to.selectionRange.start
+                    if vim.uri_to_fname(call.to.uri) == entry.filename and start.line + 1 == entry.lnum then
+                        entry.text = call.to.name
+                    end
+                end
+            end
+            vim.fn.setqflist({}, " ", { title = "Outgoing Calls: " .. item.name, items = items })
+            vim.cmd("botright copen")
+        end, bufnr)
+    end, bufnr)
+end
+
+local hierarchy_relations = {
+    {
+        label = "Incoming Calls",
+        method = "textDocument/prepareCallHierarchy",
+        run = function()
+            vim.lsp.buf.incoming_calls()
+        end,
+    },
+    {
+        label = "Outgoing Calls",
+        method = "textDocument/prepareCallHierarchy",
+        run = function()
+            outgoing_calls()
+        end,
+    },
+    {
+        label = "Supertypes",
+        method = "textDocument/prepareTypeHierarchy",
+        run = function()
+            vim.lsp.buf.typehierarchy("supertypes")
+        end,
+    },
+    {
+        label = "Subtypes",
+        method = "textDocument/prepareTypeHierarchy",
+        run = function()
+            vim.lsp.buf.typehierarchy("subtypes")
+        end,
+    },
+}
+
+-- 현재 버퍼의 서버가 지원하는 관계만 고르게 하고 결과는 Neovim 기본 quickfix 로 연다.
+function M.hierarchy()
+    local bufnr = vim.api.nvim_get_current_buf()
+    local relations = vim.tbl_filter(function(relation)
+        return #vim.lsp.get_clients({ bufnr = bufnr, method = relation.method }) > 0
+    end, hierarchy_relations)
+
+    if #relations == 0 then
+        vim.notify("Hierarchy: no attached LSP supports call or type hierarchy here.", vim.log.levels.INFO)
+        return
+    end
+
+    vim.ui.select(relations, {
+        prompt = "Hierarchy",
+        format_item = function(relation)
+            return relation.label
+        end,
+    }, function(relation)
+        if relation then
+            relation.run()
+        end
+    end)
+end
+
+-- Inspector 가 보여 주는 기능과 그 기능을 쓰는 키. 키가 동작하지 않을 때
+-- 서버가 없어서인지, 서버가 그 기능을 지원하지 않아서인지 여기서 구분한다.
+local inspect_methods = {
+    { "textDocument/definition", "Definition (gd)" },
+    { "textDocument/references", "References (grr)" },
+    { "textDocument/rename", "Rename (grn)" },
+    { "textDocument/codeAction", "Code Action / Refactor (gra, <leader>cr)" },
+    { "textDocument/prepareCallHierarchy", "Call Hierarchy (grh)" },
+    { "textDocument/prepareTypeHierarchy", "Type Hierarchy (grh)" },
+    { "textDocument/completion", "Completion" },
+    { "textDocument/hover", "Hover (K)" },
+    { "textDocument/inlayHint", "Inlay Hints (<leader>uh)" },
+}
+
+function M.inspect_lines(bufnr)
+    local clients = vim.lsp.get_clients({ bufnr = bufnr })
+    if #clients == 0 then
+        return { ("No LSP client attached to this buffer (filetype: %s)."):format(vim.bo[bufnr].filetype) }
+    end
+    -- Copilot 처럼 편집 기능이 없는 client 가 위를 차지하지 않게 지원 수가 많은 순으로 둔다.
+    local supported_count = {}
+    for _, client in ipairs(clients) do
+        local count = 0
+        for _, method in ipairs(inspect_methods) do
+            if client:supports_method(method[1], bufnr) then
+                count = count + 1
+            end
+        end
+        supported_count[client.id] = count
+    end
+    table.sort(clients, function(left, right)
+        if supported_count[left.id] ~= supported_count[right.id] then
+            return supported_count[left.id] > supported_count[right.id]
+        end
+        return left.name < right.name
+    end)
+
+    local lines = {}
+    for _, client in ipairs(clients) do
+        table.insert(lines, ("%s (id %d, %s)"):format(client.name, client.id, client.offset_encoding))
+        table.insert(lines, "  root " .. (client.root_dir or client.config.root_dir or "(single file)"))
+        for _, method in ipairs(inspect_methods) do
+            local supported = client:supports_method(method[1], bufnr)
+            table.insert(lines, ("  %s  %s"):format(supported and "yes" or "no ", method[2]))
+        end
+        table.insert(lines, "")
+    end
+    table.remove(lines)
+    return lines
+end
+
+function M.inspect()
+    local lines = M.inspect_lines(vim.api.nvim_get_current_buf())
+    vim.lsp.util.open_floating_preview(lines, "", { border = "rounded", title = " LSP ", focus_id = "lsp_inspect" })
+end
+
 local function get_lsp_client(client_id)
     if not client_id then
         return nil
@@ -355,15 +569,6 @@ local function run_generic_save_actions(client, bufnr)
     end
 end
 
-local function run_jdtls_organize_imports(client, bufnr)
-    local params = {
-        textDocument = vim.lsp.util.make_text_document_params(bufnr),
-        context = { diagnostics = {} },
-    }
-    local response = client:request_sync("java/organizeImports", params, CODE_ACTION_TIMEOUT_MS, bufnr)
-    apply_workspace_edit_if_present(response and response.result, client.offset_encoding)
-end
-
 local function run_lsp_save_actions(bufnr, client_id)
     if not require("config.save_policy").should_run_lsp_save_actions(bufnr) then
         return
@@ -374,11 +579,10 @@ local function run_lsp_save_actions(bufnr, client_id)
         return
     end
 
-    -- jdtls snapshot 은 generic codeAction/source.fixAll 에서 crash 날 수 있다.
-    -- 전용 java/organizeImports request 를 대신 사용한다.
+    -- jdtls snapshot 은 generic codeAction/source.fixAll 에서 crash 날 수 있고,
+    -- 저장 시 동기 import 정리는 UI 를 막는다. Java 는 저장 훅에서 아무것도 요청하지
+    -- 않고 organize_imports 의 명시적 진입점만 쓴다.
     if client.name == "jdtls" then
-        -- Java import 정리를 저장 시 동기 실행하면 UI가 블로킹될 수 있다.
-        -- 자동 실행 대신 명시적 명령으로 분리한다.
         return
     end
 

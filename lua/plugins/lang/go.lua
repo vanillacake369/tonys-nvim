@@ -58,27 +58,39 @@ return {
         opts = function(_, opts)
             opts.setup = opts.setup or {}
             table.insert(opts.setup, function(dap)
-                dap.adapters.delve = {
-                    type = "server",
-                    port = "${port}",
-                    executable = {
-                        command = "dlv",
-                        args = { "dap", "-l", "127.0.0.1:${port}" },
-                    },
-                }
+                -- dlv 는 자기 cwd 에서 대상을 빌드한다. Neovim 의 cwd 가 모듈 밖이거나 다른
+                -- 프로젝트면 빌드가 실패하므로 대상 패키지 디렉터리에서 adapter 를 띄운다.
+                dap.adapters.delve = function(callback, config)
+                    local program = config.program
+                    local cwd = nil
+                    if type(program) == "string" and program ~= "" then
+                        cwd = vim.fn.isdirectory(program) == 1 and program or vim.fs.dirname(program)
+                    end
+                    callback({
+                        type = "server",
+                        port = "${port}",
+                        executable = {
+                            command = "dlv",
+                            args = { "dap", "-l", "127.0.0.1:${port}" },
+                            cwd = cwd,
+                        },
+                    })
+                end
+                -- ${file} 은 파일 하나만 빌드해서 같은 패키지의 다른 파일을 놓친다.
+                -- 패키지 디렉터리를 넘겨 여러 파일로 된 패키지의 launch 와 test 를 디버그한다.
                 dap.configurations.go = {
                     {
                         type = "delve",
-                        name = "Debug",
+                        name = "Debug (package)",
                         request = "launch",
-                        program = "${file}",
+                        program = "${fileDirname}",
                     },
                     {
                         type = "delve",
-                        name = "Debug (test)",
+                        name = "Debug (package tests)",
                         request = "launch",
                         mode = "test",
-                        program = "${file}",
+                        program = "${fileDirname}",
                     },
                 }
             end)

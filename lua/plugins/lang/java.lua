@@ -453,6 +453,12 @@ return {
             end
 
             setup_jdtls_manual_sync()
+
+            -- 저장 훅은 import 를 건드리지 않는다. 명시적 정리는 nvim-jdtls 의
+            -- java/organizeImports 경로를 써서 모호한 import 선택 UI 까지 처리한다.
+            require("plugins.core.lsp").register_organize_imports_handler("java", function()
+                require("jdtls").organize_imports()
+            end)
         end,
     },
 }
