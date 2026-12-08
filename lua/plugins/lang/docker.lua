@@ -1,3 +1,14 @@
+-- Neovim 기본 판정은 Compose 파일을 일반 yaml 로 둔다. Compose 서버와 스키마가
+-- 붙도록 표준 파일 이름과 override 변형(compose.prod.yaml 등)을 구분한다.
+vim.filetype.add({
+    pattern = {
+        ["compose%.ya?ml"] = "yaml.docker-compose",
+        ["compose[%.%-].*%.ya?ml"] = "yaml.docker-compose",
+        ["docker%-compose%.ya?ml"] = "yaml.docker-compose",
+        ["docker%-compose[%.%-].*%.ya?ml"] = "yaml.docker-compose",
+    },
+})
+
 return {
     -- Dockerfile와 docker-compose YAML LSP를 공통 서버 목록에 등록한다.
     {

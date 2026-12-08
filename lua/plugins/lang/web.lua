@@ -16,6 +16,14 @@ return {
             opts.servers.jsonls = {
                 cmd = { "vscode-json-language-server", "--stdio" },
                 filetypes = { "json", "jsonc" },
+                -- YAML 과 같은 로컬 SchemaStore 카탈로그로 파일과 스키마를 연결한다.
+                -- 스키마 본문은 서버가 필요할 때 원격에서 받는다.
+                settings = {
+                    json = {
+                        schemas = require("schemastore").json.schemas(),
+                        validate = { enable = true },
+                    },
+                },
             }
         end,
     },

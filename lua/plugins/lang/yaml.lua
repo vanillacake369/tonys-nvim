@@ -26,6 +26,13 @@ local function build_yaml_schemas()
     return schemas
 end
 
+-- GitLab CI 는 !reference 같은 전용 태그를 쓰므로 일반 yaml 과 파일타입을 나눈다.
+vim.filetype.add({
+    pattern = {
+        ["%.gitlab%-ci.*%.ya?ml"] = "yaml.gitlab",
+    },
+})
+
 return {
     -- YAML LSP 를 공통 lspconfig 서버 목록에 등록한다.
     -- SchemaStore, Kubernetes CRD catalog, repo 경로 override 를 함께 적용한다.

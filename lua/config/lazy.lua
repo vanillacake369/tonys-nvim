@@ -49,6 +49,7 @@ local language_modules = {
     "terraform",
     "toml",
     "web",
+    "xml",
     "yaml",
 }
 
