@@ -5,7 +5,7 @@ default:
 
 # Lua spec 전체를 headless Neovim 으로 실행한다.
 test:
-    nvim --headless -u NONE -c 'set rtp^=.' -c 'luafile tests/run.lua' -c 'qa'
+    nvim --headless -u NONE -c 'set rtp^=.' -c 'luafile tests/run.lua' -c 'qa!'
 
 # Lua/TOML/YAML/JSON 형식, lint, headless spec 을 한 번에 확인한다.
 check:
