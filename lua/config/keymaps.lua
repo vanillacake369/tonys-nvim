@@ -613,9 +613,9 @@ M.definitions = {
         {
             "<leader>tl",
             function()
-                require("neotest").run.run_last()
+                _G.__test_alternate.run_last()
             end,
-            desc = "Run Last",
+            desc = "Run Last (same scope)",
         },
         {
             "<leader>tO",

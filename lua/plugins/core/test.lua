@@ -13,8 +13,10 @@ local M = {}
 
 local terminal = {}
 
+-- 실행은 Gradle root 단위로 추적한다. 두 프로젝트를 함께 열어도 정지, watch,
+-- 재실행이 다른 프로젝트의 실행을 건드리지 않는다.
 local terminals = {}
-local watch_terminal
+local watch_terminals = {}
 local TEST_TERMINAL_HEIGHT_RATIO = 0.45
 local TEST_PICKER_PREVIEW_CONTEXT_BEFORE = 3
 local TEST_PICKER_PREVIEW_CONTEXT_AFTER = 3
@@ -22,6 +24,7 @@ local TEST_PICKER_PREVIEW_MAX_LINES = 80
 local JVM_DEBUG_ATTACH_PORT = 5005
 local JVM_DEBUG_ATTACH_TIMEOUT_MS = 30000
 local JVM_DEBUG_ATTACH_POLL_MS = 250
+local JVM_DEBUG_READY_SIGNAL = "Listening for transport dt_socket at address: " .. JVM_DEBUG_ATTACH_PORT
 
 local function bottom(buf)
     vim.schedule(function()
@@ -39,9 +42,10 @@ local function bottom(buf)
 end
 
 local function forget(term)
+    local run = terminals[term]
     terminals[term] = nil
-    if watch_terminal == term then
-        watch_terminal = nil
+    if run and watch_terminals[run.root] == term then
+        watch_terminals[run.root] = nil
     end
 end
 
@@ -51,7 +55,7 @@ local function track(term, opts)
         return term
     end
 
-    terminals[term] = true
+    terminals[term] = { root = opts.root }
     bottom(term.buf)
     vim.api.nvim_create_autocmd("TermClose", {
         buffer = term.buf,
@@ -90,47 +94,67 @@ local function close(term)
     vim.api.nvim_buf_delete(term.buf, { force = true })
 end
 
-function terminal.stop()
-    local stopped = false
-    for term in pairs(terminals) do
-        stopped = true
-        close(term)
-        terminals[term] = nil
+-- 실행 중인 root 목록. 정지 대상을 고를 때 쓴다.
+function terminal.roots()
+    local seen, roots = {}, {}
+    for _, run in pairs(terminals) do
+        if run.root and not seen[run.root] then
+            seen[run.root] = true
+            table.insert(roots, run.root)
+        end
     end
-    watch_terminal = nil
+    table.sort(roots)
+    return roots
+end
+
+function terminal.is_running(term)
+    return terminals[term] ~= nil
+end
+
+function terminal.stop(root)
+    local stopped = false
+    for term, run in pairs(terminals) do
+        if run.root == root then
+            stopped = true
+            close(term)
+            forget(term)
+        end
+    end
     return stopped
 end
 
-function terminal.run(cmd, cwd, opts)
-    opts = opts or {}
+function terminal.open(cmd, cwd)
     if _G.Snacks and Snacks.terminal then
-        return track(
-            Snacks.terminal.open(cmd, {
-                cwd = cwd,
-                interactive = false,
-                win = {
-                    position = "bottom",
-                    height = TEST_TERMINAL_HEIGHT_RATIO,
-                },
-            }),
-            opts
-        )
+        return Snacks.terminal.open(cmd, {
+            cwd = cwd,
+            interactive = false,
+            win = {
+                position = "bottom",
+                height = TEST_TERMINAL_HEIGHT_RATIO,
+            },
+        })
     end
 
     vim.cmd("botright split")
     vim.fn.termopen(cmd, { cwd = cwd })
-    return track({ buf = vim.api.nvim_get_current_buf() }, opts)
+    return { buf = vim.api.nvim_get_current_buf() }
+end
+
+function terminal.run(cmd, cwd, opts)
+    opts = vim.tbl_extend("force", opts or {}, { root = cwd })
+    return track(terminal.open(cmd, cwd), opts)
 end
 
 function terminal.toggle_watch(cmd, cwd, opts)
-    if watch_terminal and watch_terminal.buf and vim.api.nvim_buf_is_valid(watch_terminal.buf) then
-        close(watch_terminal)
-        forget(watch_terminal)
-        vim.notify("Java test watch stopped", vim.log.levels.INFO)
+    local watching = watch_terminals[cwd]
+    if watching and watching.buf and vim.api.nvim_buf_is_valid(watching.buf) then
+        close(watching)
+        forget(watching)
+        vim.notify("Java test watch stopped: " .. vim.fn.fnamemodify(cwd, ":~"), vim.log.levels.INFO)
         return
     end
 
-    watch_terminal = terminal.run(cmd, cwd, opts)
+    watch_terminals[cwd] = terminal.run(cmd, cwd, opts)
 end
 
 -- JVM Gradle runner 는 project discovery, test discovery, command argv 구성,
@@ -250,11 +274,16 @@ local function gradle_test_projects(root)
     end
 
     local script = gradle_project_probe_script()
-    local lines = vim.fn.systemlist(gradle_cmd(root, "-q", "--init-script", script, "help", "--console=plain"))
-    local shell_error = vim.v.shell_error
+    -- wrapper 는 root 기준 상대 경로다. Neovim 의 cwd 가 다른 프로젝트여도 이 root 의
+    -- Gradle 을 실행하도록 cwd 를 명시한다.
+    local ok, probe = pcall(function()
+        local cmd = gradle_cmd(root, "-q", "--init-script", script, "help", "--console=plain")
+        return vim.system(cmd, { cwd = root, text = true }):wait()
+    end)
     pcall(vim.fn.delete, script)
+    local lines = ok and vim.split(probe.stdout or "", "\n", { plain = true, trimempty = true }) or {}
 
-    if shell_error ~= 0 then
+    if not ok or probe.code ~= 0 then
         gradle_project_cache[root] = false
         return nil
     end
@@ -799,6 +828,8 @@ local function combined_command(commands)
     return { "sh", "-lc", table.concat(shell_commands, " && ") }
 end
 
+local last_runs = {}
+
 local function run_java_gradle_test(opts)
     opts = opts or {}
     if not opts.items and vim.bo.modified then
@@ -816,10 +847,44 @@ local function run_java_gradle_test(opts)
         terminal.toggle_watch(cmd, root, { init_script = init_script })
         return
     end
+
+    -- 재실행은 커서가 아니라 이 시점에 확정한 task 와 필터를 쓴다.
+    last_runs[root] = { commands = commands, init_script = init_script }
     terminal.run(cmd, root, { init_script = init_script, notify_result = true })
 end
 
-local function is_tcp_port_listening(port)
+local function current_gradle_root()
+    local file = vim.api.nvim_buf_get_name(0)
+    if file == "" then
+        return nil
+    end
+    return get_gradle_settings_root_from(vim.fn.fnamemodify(file, ":h"))
+end
+
+-- init script 는 실행이 끝나면 지워지므로 재실행마다 새로 만들어 같은 argv 에 끼운다.
+local function rerun_last_gradle_test(root)
+    -- 첫 실행과 같이 저장부터 한다. 저장하지 않으면 고친 코드가 아니라 디스크의 코드를 테스트한다.
+    if vim.bo.modified and vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= "" then
+        vim.cmd("write")
+    end
+
+    local last = last_runs[root]
+    local init_script = gradle_test_init_script()
+    local commands = vim.deepcopy(last.commands)
+    for _, cmd in ipairs(commands) do
+        for index, arg in ipairs(cmd) do
+            if arg == last.init_script then
+                cmd[index] = init_script
+            end
+        end
+    end
+    last_runs[root] = { commands = commands, init_script = init_script }
+    terminal.run(combined_command(commands), root, { init_script = init_script, notify_result = true })
+end
+
+local probe = {}
+
+function probe.port_listening(port)
     if vim.fn.executable("lsof") ~= 1 then
         return false
     end
@@ -828,17 +893,42 @@ local function is_tcp_port_listening(port)
     return vim.v.shell_error == 0 and not vim.tbl_isempty(output)
 end
 
-local function attach_debugger()
-    local host = "127.0.0.1"
+-- fallback 은 고정 포트를 쓰므로 한 번에 한 실행만 점유한다.
+local debug_run
+
+local function debug_run_is_alive(run)
+    return run ~= nil and debug_run == run and terminal.is_running(run.term)
+end
+
+local function debug_run_is_ready(run)
+    local buf = run.term.buf
+    if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+        return false
+    end
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        if line:find(JVM_DEBUG_READY_SIGNAL, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- 열린 포트만으로는 누구의 JVM 인지 알 수 없다. 이 실행의 terminal 이 살아 있고
+-- Gradle 이 준비 신호를 출력한 뒤에만 attach 한다. 취소나 종료 뒤의 신호는 버린다.
+local function attach_debugger(run)
     local started_at = vim.uv.now()
 
     local function poll()
-        if is_tcp_port_listening(JVM_DEBUG_ATTACH_PORT) then
+        if not debug_run_is_alive(run) then
+            return
+        end
+
+        if debug_run_is_ready(run) and probe.port_listening(JVM_DEBUG_ATTACH_PORT) then
             require("dap").run({
                 type = "java",
                 request = "attach",
                 name = "Debug Gradle Test",
-                hostName = host,
+                hostName = "127.0.0.1",
                 port = JVM_DEBUG_ATTACH_PORT,
             })
             return
@@ -867,6 +957,24 @@ local function run_java_gradle_debug_test(opts)
         vim.notify("Debug one JVM test at a time", vim.log.levels.WARN)
         return
     end
+    if debug_run_is_alive(debug_run) then
+        vim.notify(
+            ("Gradle debug for %s already owns port %d. Stop it first (<leader>tq)."):format(
+                vim.fn.fnamemodify(debug_run.root, ":~"),
+                JVM_DEBUG_ATTACH_PORT
+            ),
+            vim.log.levels.WARN
+        )
+        return
+    end
+    if probe.port_listening(JVM_DEBUG_ATTACH_PORT) then
+        vim.notify(
+            ("Port %d is already in use, so Gradle debug was not started. "):format(JVM_DEBUG_ATTACH_PORT)
+                .. "Attach to that JVM with <leader>dra, or stop it and retry.",
+            vim.log.levels.WARN
+        )
+        return
+    end
     if not opts.items and vim.bo.modified then
         vim.cmd("write")
     end
@@ -881,8 +989,9 @@ local function run_java_gradle_debug_test(opts)
         return
     end
 
-    terminal.run(commands[1], root, { init_script = init_script })
-    attach_debugger()
+    debug_run = { root = root }
+    debug_run.term = terminal.run(commands[1], root, { init_script = init_script })
+    attach_debugger(debug_run)
 end
 
 local function open_jvm_test_picker(root, methods)
@@ -957,13 +1066,46 @@ end
 
 jvm_gradle.pick_jvm_tests = jvm_gradle.pick_java_tests
 
+-- 현재 버퍼의 프로젝트 실행을 멈춘다. 프로젝트 밖에서는 하나뿐이면 그것을,
+-- 여러 개면 고르게 한다. Gradle 실행이 없으면 Neotest 실행을 멈춘다.
 function jvm_gradle.stop()
-    if terminal.stop() then
-        vim.notify("Java test process stopped", vim.log.levels.INFO)
+    local roots = terminal.roots()
+    if #roots == 0 then
+        require("neotest").run.stop()
         return
     end
 
-    require("neotest").run.stop()
+    local function stop(root)
+        if root and terminal.stop(root) then
+            vim.notify("Java test process stopped: " .. vim.fn.fnamemodify(root, ":~"), vim.log.levels.INFO)
+        end
+    end
+
+    local current = current_gradle_root()
+    if current and vim.tbl_contains(roots, current) then
+        stop(current)
+    elseif #roots == 1 then
+        stop(roots[1])
+    else
+        vim.ui.select(roots, {
+            prompt = "Stop Java tests in",
+            format_item = function(root)
+                return vim.fn.fnamemodify(root, ":~")
+            end,
+        }, stop)
+    end
+end
+
+-- 현재 버퍼 프로젝트의 마지막 Gradle 실행을 같은 범위로 다시 실행한다.
+-- JVM 버퍼가 아니거나 기록이 없으면 Neotest 어댑터의 Run Last 를 쓴다.
+function jvm_gradle.run_last()
+    local root = is_jvm_filetype() and current_gradle_root() or nil
+    if root and last_runs[root] then
+        rerun_last_gradle_test(root)
+        return
+    end
+
+    require("neotest").run.run_last()
 end
 
 function jvm_gradle.debug_test()
@@ -1028,6 +1170,12 @@ jvm_gradle._test = {
     clear_gradle_project_cache = clear_gradle_project_cache,
     attach_test_previews = attach_test_previews,
     discover_kotlin_tests = discover_kotlin_tests,
+    session = {
+        terminal = terminal,
+        probe = probe,
+        poll_ms = JVM_DEBUG_ATTACH_POLL_MS,
+        debug = run_java_gradle_debug_test,
+    },
 }
 
 setup_cache_invalidation()
@@ -1329,6 +1477,11 @@ end
 function M.stop()
     -- 실행 중인 Neotest/Gradle 작업을 사용자 명령에서 중단한다.
     jvm_gradle.stop()
+end
+
+function M.run_last()
+    -- 현재 프로젝트의 마지막 실행을 같은 task 와 필터로 다시 실행한다.
+    jvm_gradle.run_last()
 end
 
 function M.run_nearest_verbose()
