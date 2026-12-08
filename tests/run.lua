@@ -12,6 +12,7 @@ local specs = {
     "tests/json_schema_spec.lua",
     "tests/doc_lsp_spec.lua",
     "tests/java_imports_spec.lua",
+    "tests/code_runner_spec.lua",
     "tests/lsp_inspect_spec.lua",
     "tests/paste_img_fallback_spec.lua",
     "tests/debugger_spec.lua",

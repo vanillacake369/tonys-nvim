@@ -913,23 +913,16 @@ M.definitions = {
         },
         {
             "<leader>rb",
-            "<cmd>OverseerBuild<cr>",
-            desc = "Build Task",
+            function()
+                -- pin 된 Overseer 에는 OverseerBuild 가 없다. 후보가 여럿이면 고르게 한다.
+                require("overseer").run_task({ tags = { "BUILD" }, first = false })
+            end,
+            desc = "Build (choose task)",
         },
         {
             "<leader>ra",
             "<cmd>OverseerTaskAction<cr>",
-            desc = "Task Actions",
-        },
-        {
-            "<leader>rq",
-            "<cmd>OverseerQuickAction<cr>",
-            desc = "Quick Action",
-        },
-        {
-            "<leader>rl",
-            "<cmd>OverseerRestartLast<cr>",
-            desc = "Restart Last Task",
+            desc = "Task Actions (restart, stop, open)",
         },
     },
 

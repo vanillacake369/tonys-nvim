@@ -5,10 +5,10 @@ local TASK_LIST_HEIGHT_RATIO = 0.5
 local TASK_LIST_DEFAULT_DETAIL = 1
 
 local function get_buf_file()
-    return vim.fn.expand("%:p")
+    return vim.fs.normalize(vim.api.nvim_buf_get_name(0))
 end
 local function get_buf_dir()
-    return vim.fn.expand("%:p:h")
+    return vim.fs.dirname(get_buf_file())
 end
 
 local function find_upward(names, start_path)
@@ -366,14 +366,145 @@ local templates = {
     {
         name = "Go: Test",
         builder = function()
-            return { cmd = { "go", "test", "-v", "./..." }, components = default_components() }
+            local root = find_upward({ "go.work", "go.mod" }, get_buf_dir()) or get_buf_dir()
+            return { cmd = { "go", "test", "-v", "./..." }, cwd = root, components = default_components() }
         end,
         condition = { filetype = { "go" } },
     },
     {
+        name = "Go: Build",
+        builder = function()
+            local root = find_upward({ "go.work", "go.mod" }, get_buf_dir()) or get_buf_dir()
+            return { cmd = { "go", "build", "./..." }, cwd = root, components = default_components() }
+        end,
+        condition = { filetype = { "go" } },
+        tags = { "BUILD" },
+    },
+    -- 패키지 단위 작업은 현재 파일의 패키지 디렉터리에서 실행한다. 여러 파일로 된
+    -- 패키지와 여러 모듈을 함께 열어도 대상이 바뀌지 않는다.
+    {
+        name = "Go: Test (Package)",
+        builder = function()
+            return { cmd = { "go", "test", "-v", "." }, cwd = get_buf_dir(), components = default_components() }
+        end,
+        condition = { filetype = { "go" } },
+    },
+    {
+        name = "Go: Race (Package)",
+        builder = function()
+            return { cmd = { "go", "test", "-race", "." }, cwd = get_buf_dir(), components = default_components() }
+        end,
+        condition = { filetype = { "go" } },
+    },
+    {
+        name = "Go: Benchmark (Package)",
+        builder = function()
+            return {
+                cmd = { "go", "test", "-run", "^$", "-bench", ".", "-benchmem", "." },
+                cwd = get_buf_dir(),
+                components = default_components(),
+            }
+        end,
+        condition = { filetype = { "go" } },
+    },
+    {
+        name = "Go: CPU Profile (Package)",
+        builder = function()
+            -- benchmark 로 profile 을 만들고 상위 함수 요약을 바로 보여 준다.
+            local profile = vim.fn.tempname() .. ".cpu.prof"
+            local script = 'go test -run "^$" -bench . -cpuprofile "$1" . && go tool pprof -top "$1"'
+            return {
+                cmd = { "sh", "-c", script, "sh", profile },
+                cwd = get_buf_dir(),
+                components = default_components(),
+            }
+        end,
+        condition = { filetype = { "go" } },
+    },
+    -- Terraform Test 는 테스트 정의에 따라 실제 apply 를 할 수 있어 명시적 작업으로만 둔다.
+    {
+        name = "Terraform: Test",
+        builder = function()
+            -- 기본 배치의 tests/*.tftest.hcl 은 한 단계 위가 module root 다.
+            local dir = get_buf_dir()
+            if get_buf_file():match("%.tftest%.hcl$") and vim.fs.basename(dir) == "tests" then
+                dir = vim.fs.dirname(dir)
+            end
+            return { cmd = { "terraform", "test" }, cwd = dir, components = default_components() }
+        end,
+        condition = { filetype = { "terraform", "terraform-vars", "hcl" } },
+    },
+    {
+        name = "Terraform: Validate",
+        builder = function()
+            return { cmd = { "terraform", "validate" }, cwd = get_buf_dir(), components = default_components() }
+        end,
+        condition = { filetype = { "terraform", "terraform-vars" } },
+    },
+    -- 렌더와 검증은 도구를 그대로 실행하고 결과는 task 출력에서 본다.
+    -- 파일타입이 yaml 뿐인 대상은 builder 에서 경로를 확인한다.
+    {
+        name = "Helm: Template",
+        builder = function()
+            local root = assert(find_upward({ "Chart.yaml" }, get_buf_dir()), "no Chart.yaml above current buffer")
+            return {
+                cmd = { "helm", "template", vim.fs.basename(root), root },
+                cwd = root,
+                components = default_components(),
+            }
+        end,
+        condition = { filetype = { "helm", "helm-values" } },
+    },
+    {
+        name = "Kustomize: Build",
+        builder = function()
+            local root = assert(
+                find_upward({ "kustomization.yaml", "kustomization.yml", "Kustomization" }, get_buf_dir()),
+                "no kustomization file above current buffer"
+            )
+            return { cmd = { "kustomize", "build", root }, cwd = root, components = default_components() }
+        end,
+        condition = { filetype = { "yaml" } },
+    },
+    {
+        name = "Kubeconform",
+        builder = function()
+            return {
+                cmd = { "kubeconform", "-summary", "-ignore-missing-schemas", get_buf_file() },
+                cwd = get_buf_dir(),
+                components = default_components(),
+            }
+        end,
+        condition = { filetype = { "yaml" } },
+    },
+    {
+        name = "Actionlint",
+        builder = function()
+            local file = get_buf_file()
+            local repo = assert(
+                file:match("^(.*)/%.github/workflows/[^/]+%.ya?ml$"),
+                "current buffer is not under .github/workflows"
+            )
+            return { cmd = { "actionlint", file }, cwd = repo, components = default_components() }
+        end,
+        condition = { filetype = { "yaml" } },
+    },
+    {
+        name = "Compose: Config",
+        builder = function()
+            return {
+                cmd = { "docker", "compose", "-f", get_buf_file(), "config", "--quiet" },
+                cwd = get_buf_dir(),
+                components = default_components(),
+            }
+        end,
+        condition = { filetype = { "docker-compose" } },
+    },
+    {
         name = "Nix: Build",
         builder = function()
-            return { cmd = { "nix", "build" }, components = default_components() }
+            local root = find_upward({ "flake.nix" }, get_buf_dir()) or get_buf_dir()
+            return { cmd = { "nix", "build" }, cwd = root, components = default_components() }
         end,
         condition = { filetype = { "nix" } },
         tags = { "BUILD" },
@@ -387,10 +518,7 @@ return {
     cmd = {
         "OverseerRun",
         "OverseerToggle",
-        "OverseerBuild",
         "OverseerTaskAction",
-        "OverseerQuickAction",
-        "OverseerRestartLast",
     },
     keys = function()
         return require("config.keymaps").bind("runner")
